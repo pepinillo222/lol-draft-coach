@@ -40,9 +40,12 @@ Requisitos:
 ## Cómo funciona DraftGap (la base)
 
 - Sugiere campeones combinando el winrate del campeón, los matchups contra cada rival y las sinergias con cada aliado. Usa un sistema de "ratings" tipo Elo y luego lo convierte a winrate (`packages/core/src/rating/ratings.ts`, `draft/suggestions.ts`, `draft/analysis.ts`).
-- Estadísticas: se descargan a diario del servidor público de DraftGap (`https://bucket.draftgap.com/datasets/v5/...`), que a su vez las saca de lolalytics. **No descargamos nada de lolalytics nosotros.**
+- Estadísticas del draft: se descargan a diario del servidor público de DraftGap (`https://bucket.draftgap.com/datasets/v5/...`), que a su vez las saca de lolalytics.
 - Lee la selección de campeones desde la API local del cliente del LoL (LCU) mediante comandos Rust en `src-tauri/src/main.rs`.
-- Ya trae análisis de builds por campeón (`packages/core/src/builds/`): objetos, runas, hechizos y orden de habilidades. Todavía **no** tiene en cuenta la composición rival.
+- Análisis de builds por campeón (`packages/core/src/builds/`): objetos, runas, hechizos y orden de habilidades, más datos por enfrentamiento contra cada rival. Todavía **no** recomienda builds según la composición rival (fase 3).
+  - Está detrás de las funciones beta: se activa escribiendo `DANGEROUSLY_ENABLE_BETA_FEATURES` en el buscador; aparece la pestaña **Builds**.
+  - **Los datos de builds sí salen de lolalytics directamente, desde el PC del jugador** (decidido por el jugador). La API antigua (`ax.lolalytics.com/mega`) dejó de existir (404), así que ahora se lee la página pública de builds (`lolalytics.com/lol/<campeón>/build/` y `.../vs/<rival>/build/`) a través del comando Rust `lolalytics_get` (la webview no puede por CORS) y se interpreta en `builds/lolalytics.ts`. Si lolalytics cambia su web, esta parte puede romperse.
+  - Notas de lolalytics: el parche actual se pide sin `patch` (no acepta `26.23`); `region=all` hace que las páginas de enfrentamiento den 404.
 
 ## Lo que ya está hecho (v0.1.0)
 
@@ -76,19 +79,25 @@ Requisitos:
 
 ## Próximos pasos
 
-1. **Probar el pool en la app real** y arreglar lo que falle.
-2. **Builds según el draft rival.** Partir de los datos de builds de DraftGap y ajustarlos con:
-   - el perfil de daño rival (AD, AP o daño verdadero; DraftGap ya tiene `damage-distribution`),
-   - si se curan (antiheal),
-   - si son tanques (penetración o daño porcentual),
-   - si tienen mucho control (tenacidad, QSS) o son asesinos (Zhonya, armadura).
-   Mostrarlo en la vista de builds.
-3. **Plan de partida con IA local**:
+Fases acordadas con el jugador (29/11/2026):
+
+1. **Probar lo que hay.** Hecho en parte: el pool personal funciona en la app real (100 partidas, columnas "Tú" y "Para ti"); la selección de campeones contra bots se lee bien. Las builds estaban rotas (API de lolalytics caída) y se han arreglado en la rama `fix/builds-lolalytics`, pendiente de probar en la app.
+   - A vigilar: el pool da mucho peso a muestras pequeñas (Dr. Mundo +4,3 con 4 partidas). Valorar subir el suavizado.
+2. **Importar al cliente** la página de runas recomendada (y hechizos y set de objetos). Hoy la app solo lee del cliente; hay que añadir escritura vía LCU (`lol-perks/v1/pages`).
+3. **Varias builds recomendadas, mínimo 4**, en la vista de builds:
+   - 2 estándar: lo típico del campeón (estilo u.gg / lolalytics).
+   - 2 situacionales, estilo Itero, mirando ambos equipos: perfil de daño rival (AD/AP/verdadero; DraftGap ya tiene `damage-distribution`), antiheal, tanques (penetración, daño porcentual), mucho control (tenacidad, QSS) o asesinos (Zhonya, armadura), y datos por enfrentamiento. Si hay una fuente usable, builds de proplayers para opciones menos típicas (ahora no hay ninguna).
+4. **Plan de partida con IA local**:
    - Ollama en el PC, modelo de unos 8B cuantizado a 4 bits (por ejemplo Qwen 3 8B, unos 5 GB, cabe en la 3060 Ti).
    - La app calcula todo (matchup, perfil rival, condiciones de victoria) y el modelo solo lo redacta. Botón "Plan de partida" en la selección de campeones.
    - Descargar el modelo de la gráfica al empezar la partida para no perder FPS.
    - Diseñarlo para poder cambiar de proveedor más adelante (Claude por API) si algún día interesa, pero **por defecto, local y gratis**.
-4. Más adelante: coaching post-partida con los timelines de match-v5 (oro, CS y muertes por fase).
+5. **Coaching post-partida y general**: análisis de cada partida con los timelines de match-v5 (oro, CS y muertes por fase) y un resumen de las últimas partidas con qué debe mejorar el jugador.
+
+## Desarrollo en el PC del jugador
+
+- Repo clonado en `D:\lol-draft-coach` (remoto `upstream` = DraftGap original). Instalados Git, Bun, Rust y Visual Studio Build Tools (C++).
+- Las pruebas reales (cliente del LoL, selección de campeones) solo se pueden hacer en el PC.
 
 ## Notas
 

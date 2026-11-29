@@ -67,10 +67,11 @@ export const PathTable: Component<PathTableProps> = (props) => {
         return result;
     });
 
-    const runeAnalysis = (runeId: number) =>
-        buildAnalysisResult()!.runes[props.type][runeId];
-    const runeStats = (runeId: number) =>
-        partialBuildDataset()!.runes[props.type][runeId];
+    // Lolalytics leaves out runes nobody plays in a slot, so stats can be missing.
+    const runeRating = (runeId: number) =>
+        buildAnalysisResult()!.runes[props.type][runeId]?.totalRating ?? 0;
+    const runeGames = (runeId: number) =>
+        partialBuildDataset()!.runes[props.type][runeId]?.games ?? 0;
 
     return (
         <div>
@@ -86,8 +87,8 @@ export const PathTable: Component<PathTableProps> = (props) => {
                             {(rune) => (
                                 <Rune
                                     runeId={rune.id}
-                                    rating={runeAnalysis(rune.id).totalRating}
-                                    games={runeStats(rune.id).games}
+                                    rating={runeRating(rune.id)}
+                                    games={runeGames(rune.id)}
                                     totalGames={partialBuildDataset()!.games}
                                     type={props.type}
                                 />
@@ -106,10 +107,8 @@ export const PathTable: Component<PathTableProps> = (props) => {
                                 {(rune) => (
                                     <Rune
                                         runeId={rune.id}
-                                        rating={
-                                            runeAnalysis(rune.id).totalRating
-                                        }
-                                        games={runeStats(rune.id).games}
+                                        rating={runeRating(rune.id)}
+                                        games={runeGames(rune.id)}
                                         totalGames={
                                             partialBuildDataset()!.games
                                         }
@@ -167,6 +166,7 @@ export const ShardTable: Component = () => {
                                 <For each={[0, 1, 2]}>
                                     {(index) => {
                                         const shard = shards.get(index)!;
+                                        // May be missing, like the runes above.
                                         const analysis =
                                             buildAnalysisResult()!.runes.shards[
                                                 shardType
@@ -178,8 +178,10 @@ export const ShardTable: Component = () => {
                                         return (
                                             <Rune
                                                 runeId={shard.id}
-                                                rating={analysis.totalRating}
-                                                games={stats.games}
+                                                rating={
+                                                    analysis?.totalRating ?? 0
+                                                }
+                                                games={stats?.games ?? 0}
                                                 totalGames={
                                                     partialBuildDataset()!.games
                                                 }
@@ -229,6 +231,8 @@ export const Rune: Component<RuneProps> = (props) => {
             classList={{
                 "opacity-20": props.games / props.totalGames < 0.01,
             }}
+            // No stats to show in the detail dialog.
+            disabled={props.games === 0}
             onClick={() =>
                 setSelectedEntity({
                     type: "rune",

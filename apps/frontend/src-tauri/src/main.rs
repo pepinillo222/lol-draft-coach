@@ -5,7 +5,9 @@
 #[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
 
-use reqwest::Client;
+use std::collections::HashMap;
+
+use reqwest::{Client, Url};
 use serde::Serialize;
 use serde_json::Value;
 use tauri::async_runtime::Mutex;
@@ -225,6 +227,50 @@ async fn riot_api_get(
         .map_err(|e| format!("Could not parse json: {e}"))
 }
 
+fn is_valid_lolalytics_path(path: &str) -> bool {
+    path.starts_with("lol/")
+        && !path.contains("..")
+        && path
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '/')
+}
+
+// GET a lolalytics page (build data). The webview cannot fetch it directly
+// because of CORS. Returns the HTML, or null on 404.
+#[tauri::command]
+async fn lolalytics_get(
+    state: tauri::State<'_, AppState>,
+    path: String,
+    query: HashMap<String, String>,
+) -> Result<Option<String>, String> {
+    if !is_valid_lolalytics_path(&path) {
+        return Err("invalid_request".to_owned());
+    }
+
+    let url = Url::parse_with_params(&format!("https://lolalytics.com/{path}"), &query)
+        .map_err(|e| format!("invalid_request: {e}"))?;
+
+    let res = state
+        .riot_client
+        .get(url)
+        .send()
+        .await
+        .map_err(|e| format!("network: {e}"))?;
+
+    let status = res.status();
+    if status == reqwest::StatusCode::NOT_FOUND {
+        return Ok(None);
+    }
+    if !status.is_success() {
+        return Err(format!("lolalytics_{}", status.as_u16()));
+    }
+
+    res.text()
+        .await
+        .map(Some)
+        .map_err(|e| format!("Could not read response: {e}"))
+}
+
 fn main() {
     let client = Client::builder()
         .danger_accept_invalid_certs(true)
@@ -252,7 +298,8 @@ fn main() {
             get_current_summoner,
             get_grid_champions,
             get_pickable_champion_ids,
-            riot_api_get
+            riot_api_get,
+            lolalytics_get
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -260,7 +307,17 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::is_valid_riot_request;
+    use super::{is_valid_lolalytics_path, is_valid_riot_request};
+
+    #[test]
+    fn validates_lolalytics_paths() {
+        assert!(is_valid_lolalytics_path("lol/katarina/build/"));
+        assert!(is_valid_lolalytics_path("lol/katarina/vs/lux/build/"));
+        assert!(!is_valid_lolalytics_path("api/x"));
+        assert!(!is_valid_lolalytics_path("lol/../x"));
+        assert!(!is_valid_lolalytics_path("lol/x?a=b"));
+        assert!(!is_valid_lolalytics_path("lol/@evil.com/x"));
+    }
 
     #[test]
     fn accepts_riot_endpoints() {

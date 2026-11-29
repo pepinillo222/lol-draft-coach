@@ -1,16 +1,14 @@
-import {
-    FetchQueryOptions,
-    QueryClient,
-    QueryOptions,
-} from "@tanstack/query-core";
-import {
-    LolalyticsChampionResponse,
-    getLolalyticsChampion,
-} from "../../../../apps/dataset/src/lolalytics/champion";
+import { FetchQueryOptions, QueryClient } from "@tanstack/query-core";
 import {
     LOLALYTICS_ROLES,
     LolalyticsRole,
 } from "../../../../apps/dataset/src/lolalytics/roles";
+import {
+    LolalyticsBuildData as LolalyticsChampionResponse,
+    LolalyticsFetcher,
+    getLolalyticsBuild,
+    lolalyticsChampionSlug,
+} from "./lolalytics";
 import { Role } from "../models/Role";
 import {
     FullBuildDataset,
@@ -182,7 +180,7 @@ function getSkillsBuildData(championData: LolalyticsChampionResponse) {
     } as SkillsBuildData;
 
     const parseSkillOrder = (
-        skillOrderData: LolalyticsChampionResponse["skills"]["skillOrder"][number],
+        skillOrderData: LolalyticsChampionResponse["skillOrder"][number],
     ) => {
         const skillOrder = skillOrderData[0] as SkillOrder;
         const games = skillOrderData[1];
@@ -191,19 +189,19 @@ function getSkillsBuildData(championData: LolalyticsChampionResponse) {
         return [skillOrder, { wins, games }] as const;
     };
 
-    for (const skillOrderData of championData.skills.skillOrder) {
+    for (const skillOrderData of championData.skillOrder) {
         const [skillOrder, stats] = parseSkillOrder(skillOrderData);
         skills.order[skillOrder] = stats;
     }
 
     const parseSkillLevel = (
-        skillLevelData: LolalyticsChampionResponse["skills"]["skillEarly"][number],
+        skillLevelData: LolalyticsChampionResponse["skillEarly"][number],
     ) => {
         return skillLevelData.map(parseSkillLevelItem);
     };
 
     const parseSkillLevelItem = (
-        skillLevelItemData: LolalyticsChampionResponse["skills"]["skillEarly"][number][number],
+        skillLevelItemData: LolalyticsChampionResponse["skillEarly"][number][number],
         i: number,
     ) => {
         const skill = ["Q", "W", "E", "R"][i] as Skill;
@@ -214,10 +212,10 @@ function getSkillsBuildData(championData: LolalyticsChampionResponse) {
     };
 
     skills.level = Array.from({
-        length: championData.skills.skillEarly.length,
+        length: championData.skillEarly.length,
     }).map(() => ({}) as Record<Skill, EntityStats>);
-    for (let i = 0; i < championData.skills.skillEarly.length; i++) {
-        const skillLevelData = championData.skills.skillEarly[i];
+    for (let i = 0; i < championData.skillEarly.length; i++) {
+        const skillLevelData = championData.skillEarly[i];
         const skillStatsForLevel = parseSkillLevel(skillLevelData);
         for (const [skill, stats] of skillStatsForLevel) {
             skills.level[i][skill] = stats;
@@ -289,82 +287,105 @@ function fullDatasetFromLolalyticsData(
 }
 
 function getLolalyticsChampionOptions(
-    patch: string,
-    championKey: string,
-    role: LolalyticsRole | "default" = "default",
-    matchup?: string,
-    matchupRole?: LolalyticsRole,
+    fetcher: LolalyticsFetcher,
+    period: "current" | "30",
+    championSlug: string,
+    role: LolalyticsRole,
+    matchup?: { slug: string; role: LolalyticsRole },
 ) {
     return {
         queryKey: [
             "lolalytics",
-            "champion",
-            patch,
-            championKey,
+            "build",
+            period,
+            championSlug,
             role,
-            matchup,
-            matchupRole,
+            matchup?.slug,
+            matchup?.role,
         ],
-        queryFn: () =>
-            getLolalyticsChampion(
-                patch,
-                championKey,
+        queryFn: async () => {
+            const data = await getLolalyticsBuild(
+                fetcher,
+                period,
+                championSlug,
                 role,
                 matchup,
-                matchupRole,
-            ),
+            );
+            if (!data) {
+                throw new Error(
+                    `No lolalytics build data for ${championSlug} ${role}` +
+                        (matchup ? ` vs ${matchup.slug} ${matchup.role}` : ""),
+                );
+            }
+            return data;
+        },
         staleTime: 1000 * 60 * 60, // 1 hour
     } satisfies FetchQueryOptions;
 }
 
 export async function fetchBuildData(
     queryClient: QueryClient,
+    fetcher: LolalyticsFetcher,
     dataset: Dataset,
     championKey: string,
     role: Role,
     opponentTeamComp: Map<Role, string>,
 ) {
-    // convert patch from 13.7.1 to 13.7
-    const patch = dataset.version.split(".").slice(0, 2).join(".");
+    const slug = (key: string) =>
+        lolalyticsChampionSlug(dataset.championData[key].id);
 
     const championPatchDataPromises = queryClient.fetchQuery(
         getLolalyticsChampionOptions(
-            patch,
-            championKey,
+            fetcher,
+            "current",
+            slug(championKey),
             LOLALYTICS_ROLES[role],
         ),
     );
 
     const champion30DaysDataPromises = queryClient.fetchQuery(
-        getLolalyticsChampionOptions("30", championKey, LOLALYTICS_ROLES[role]),
+        getLolalyticsChampionOptions(
+            fetcher,
+            "30",
+            slug(championKey),
+            LOLALYTICS_ROLES[role],
+        ),
     );
 
+    // A missing matchup page should not break the whole build, skip it.
     const matchup30DaysDataPromises = [...opponentTeamComp.entries()].map(
         ([opponentRole, opponentChampionKey]) =>
             queryClient
                 .fetchQuery(
                     getLolalyticsChampionOptions(
+                        fetcher,
                         "30",
-                        championKey,
+                        slug(championKey),
                         LOLALYTICS_ROLES[role],
-                        opponentChampionKey,
-                        LOLALYTICS_ROLES[opponentRole],
+                        {
+                            slug: slug(opponentChampionKey),
+                            role: LOLALYTICS_ROLES[opponentRole],
+                        },
                     ),
                 )
                 .then((championData) => ({
                     championKey: opponentChampionKey,
                     role: opponentRole,
                     championData,
-                })),
+                }))
+                .catch((e) => {
+                    console.warn("Skipping matchup build data", e);
+                    return undefined;
+                }),
     );
 
-    const results = await Promise.all([
-        championPatchDataPromises,
-        champion30DaysDataPromises,
-        ...matchup30DaysDataPromises,
-    ]);
-    const [championPatchData, champion30DaysData, ...matchup30DaysData] =
-        results;
+    const [championPatchData, champion30DaysData, matchupResults] =
+        await Promise.all([
+            championPatchDataPromises,
+            champion30DaysDataPromises,
+            Promise.all(matchup30DaysDataPromises),
+        ]);
+    const matchup30DaysData = matchupResults.filter((m) => m !== undefined);
 
     const partialDataset = partialDatasetFromLolalyticsData(
         dataset,

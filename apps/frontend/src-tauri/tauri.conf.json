@@ -45,7 +45,7 @@
     },
     "productName": "Draft Coach",
     "mainBinaryName": "DraftCoach",
-    "version": "0.1.0",
+    "version": "0.1.2",
     "identifier": "com.pepinillo222.draftcoach",
     "app": {
         "windows": [

@@ -7,8 +7,10 @@ import {
     createSignal,
     useContext,
 } from "solid-js";
+import { invoke } from "@tauri-apps/api/core";
 import { analyzeBuild } from "@draftgap/core/src/builds/analysis";
 import { fetchBuildData } from "@draftgap/core/src/builds/data";
+import { LolalyticsFetcher } from "@draftgap/core/src/builds/lolalytics";
 import {
     PartialBuildDataset,
     FullBuildDataset,
@@ -19,6 +21,11 @@ import { BuildEntity } from "@draftgap/core/src/models/build/BuildEntity";
 import { useDraftAnalysis } from "./DraftAnalysisContext";
 import { useDataset } from "./DatasetContext";
 import { useDraftView } from "./DraftViewContext";
+
+// The webview cannot fetch lolalytics directly (CORS), so the desktop
+// backend downloads the page.
+const fetchLolalyticsPage: LolalyticsFetcher = async (path, query) =>
+    (await invoke("lolalytics_get", { path, query })) as string | null;
 
 export function createBuildContext() {
     const { allyTeam, opponentTeam } = useDraft();
@@ -129,6 +136,7 @@ export function createBuildContext() {
 
             return await fetchBuildData(
                 queryClient,
+                fetchLolalyticsPage,
                 dataset()!,
                 championKey()!,
                 championRole()!,

@@ -1,4 +1,4 @@
-import { Component, Match, Switch } from "solid-js";
+import { Component, ErrorBoundary, Match, Switch } from "solid-js";
 import { RuneTable } from "./RuneTable";
 import { useBuild } from "../../../contexts/BuildContext";
 import { BootsStats } from "./BootsStats";
@@ -24,26 +24,38 @@ export const BuildView: Component = () => {
                     </div>
                 </Match>
                 <Match when={query.isSuccess && buildAnalysisResult}>
-                    <div class="flex flex-col gap-20">
-                        <div class="flex flex-col gap-8">
-                            <h2 class="uppercase text-2xl font-semibold leading-none text-center">
-                                Pre-game
-                            </h2>
-                            {/* <RecommendedBuild /> */}
-                            <RuneTable />
-                            <SummonerSpellsStats />
+                    {/* A render error here would otherwise freeze the whole app. */}
+                    <ErrorBoundary
+                        fallback={(error) => {
+                            console.error("Error while showing build", error);
+                            return (
+                                <div class="text-red-500 text-2xl text-center grid place-items-center h-full">
+                                    Error while showing build data
+                                </div>
+                            );
+                        }}
+                    >
+                        <div class="flex flex-col gap-20">
+                            <div class="flex flex-col gap-8">
+                                <h2 class="uppercase text-2xl font-semibold leading-none text-center">
+                                    Pre-game
+                                </h2>
+                                {/* <RecommendedBuild /> */}
+                                <RuneTable />
+                                <SummonerSpellsStats />
+                            </div>
+                            <div class="flex flex-col gap-8">
+                                <h2 class="uppercase text-2xl font-semibold leading-none text-center">
+                                    In-game
+                                </h2>
+                                <StarterItemStats />
+                                <SkillStats />
+                                {/* <ItemSetStats /> */}
+                                <BootsStats />
+                                <ItemStats />
+                            </div>
                         </div>
-                        <div class="flex flex-col gap-8">
-                            <h2 class="uppercase text-2xl font-semibold leading-none text-center">
-                                In-game
-                            </h2>
-                            <StarterItemStats />
-                            <SkillStats />
-                            {/* <ItemSetStats /> */}
-                            <BootsStats />
-                            <ItemStats />
-                        </div>
-                    </div>
+                    </ErrorBoundary>
                 </Match>
             </Switch>
         </>
