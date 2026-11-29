@@ -33,8 +33,14 @@ export async function riotGet<T>(
                 continue;
             }
             const status = message.match(/^riot_(\d+)/);
+            // Say which request failed (the key is not part of the path).
+            const endpoint = path
+                .split("?")[0]
+                .split("/")
+                .slice(0, 4)
+                .join("/");
             throw new RiotApiError(
-                message,
+                `${message} [${endpoint}]`,
                 status ? Number(status[1]) : undefined,
             );
         }

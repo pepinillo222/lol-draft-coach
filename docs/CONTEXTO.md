@@ -61,7 +61,7 @@ Requisitos:
      - Guarda un resumen de cada partida en IndexedDB para no repetir descargas.
      - Espacia las peticiones 1,25 s, por el límite de 100 peticiones cada 2 minutos de la key personal.
      - Se actualiza cada 15 minutos y descarta los remakes.
-     - Coge mi cuenta del cliente del LoL si está abierto; si no, usa el Riot ID de los ajustes.
+     - Coge mi Riot ID del cliente del LoL si está abierto; si no, usa el de los ajustes. Con él pide el PUUID a account-v1: el `puuid` del cliente es un UUID de 36 caracteres que la Riot API no acepta (da 400).
    - Ajustes → "Mi pool" (`components/dialogs/PersonalPoolSettings.tsx`): API key, Riot ID, servidor y modo (Off / Priorizar mi pool / Solo mi pool).
    - Tabla de sugerencias (`components/draft/DraftTable.tsx`):
      - Columna **"Tú"**: ajuste personal en %, con detalle al pasar el ratón.

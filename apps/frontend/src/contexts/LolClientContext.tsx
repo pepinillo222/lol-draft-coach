@@ -111,6 +111,8 @@ export const createLolClientContext = () => {
     const [currentSummoner, setCurrentSummoner] =
         createStore<LolSummonerSummoner>({
             displayName: "",
+            gameName: "",
+            tagLine: "",
             internalName: "",
             percentCompleteForNextLevel: 0,
             profileIconId: 0,
@@ -430,13 +432,19 @@ export const createLolClientContext = () => {
         setClientState(ClientState.NotFound);
     });
 
-    const currentSummonerPuuid = () =>
-        (hasCurrentSummoner() && currentSummoner.puuid) || undefined;
+    // Riot ID of the account logged into the client. Not its puuid: the
+    // client's puuid is a plain UUID that the Riot API does not accept.
+    const currentSummonerRiotId = () =>
+        hasCurrentSummoner() &&
+        currentSummoner.gameName &&
+        currentSummoner.tagLine
+            ? `${currentSummoner.gameName}#${currentSummoner.tagLine}`
+            : undefined;
 
     return {
         clientState,
         champSelectSession,
-        currentSummonerPuuid,
+        currentSummonerRiotId,
         startLolClientIntegration,
         stopLolClientIntegration,
         clientError,

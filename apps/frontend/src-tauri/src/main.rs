@@ -242,7 +242,10 @@ async fn riot_api_get(
         return Ok(Value::Null);
     }
     if !status.is_success() {
-        return Err(format!("riot_{}", status.as_u16()));
+        // Riot explains the error in status.message, e.g. "Bad Request - ...".
+        let body = res.json::<Value>().await.unwrap_or(Value::Null);
+        let message = body["status"]["message"].as_str().unwrap_or("");
+        return Err(format!("riot_{}: {message}", status.as_u16()));
     }
 
     res.json::<Value>()

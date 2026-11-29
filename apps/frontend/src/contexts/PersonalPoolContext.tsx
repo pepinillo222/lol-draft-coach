@@ -93,7 +93,7 @@ export type PoolStatus = "idle" | "loading" | "ready" | "error";
 
 export function createPersonalPoolContext() {
     const { config } = useUser();
-    const { currentSummonerPuuid } = useLolClient();
+    const { currentSummonerRiotId } = useLolClient();
     const { isDesktop } = useMedia();
 
     const [pool, setPool] = createSignal<PersonalPool>();
@@ -120,11 +120,9 @@ export function createPersonalPoolContext() {
         setStatus("ready");
     }
 
-    async function resolvePuuid(apiKey: string) {
-        const fromClient = currentSummonerPuuid();
-        if (fromClient) return fromClient;
-
-        const riotId = parseRiotId(config.riotId);
+    // The account logged into the client wins over the one in the settings.
+    async function resolvePuuid(apiKey: string, riotIdText: string) {
+        const riotId = parseRiotId(riotIdText);
         if (!riotId) {
             throw new Error(
                 "Abre el cliente del LoL o pon tu Riot ID (Nombre#TAG) en Ajustes.",
@@ -138,20 +136,21 @@ export function createPersonalPoolContext() {
             apiKey,
         );
         if (!account) {
-            throw new Error(`No existe la cuenta ${config.riotId}.`);
+            throw new Error(`No existe la cuenta ${riotIdText}.`);
         }
         return account.puuid;
     }
 
     async function refresh() {
         const apiKey = config.riotApiKey.trim();
+        const riotId = currentSummonerRiotId() ?? config.riotId;
         if (loading || !isDesktop || !apiKey) return;
         loading = true;
         setStatus("loading");
         setError(undefined);
 
         try {
-            const puuid = await resolvePuuid(apiKey);
+            const puuid = await resolvePuuid(apiKey, riotId);
             const platform = platformHost(config.riotPlatform);
             const regional = regionalHost(config.riotPlatform);
 
@@ -225,7 +224,7 @@ export function createPersonalPoolContext() {
                 config.riotApiKey,
                 config.riotId,
                 config.riotPlatform,
-                currentSummonerPuuid(),
+                currentSummonerRiotId(),
             ],
             () => refresh(),
         ),
