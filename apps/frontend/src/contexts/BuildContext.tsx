@@ -181,6 +181,7 @@ export function createBuildContext() {
         query,
         championKey,
         championRole,
+        theirTeamComp,
         partialBuildDataset,
         fullBuildDataset,
         buildAnalysisResult,

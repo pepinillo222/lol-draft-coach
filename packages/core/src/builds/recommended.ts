@@ -7,6 +7,18 @@ import { RunesAnalysisResult } from "./rune-analysis";
 // nothing else has data: their winrate is too noisy to trust.
 export const MIN_PICK_SHARE = 0.05;
 
+// How to choose between options:
+// - "rating": best rated among those played by at least `minShare` of players
+//   (the rating already includes the matchups of the current draft).
+// - "games": the most played one.
+export type PickStrategy = { by: "rating" | "games"; minShare: number };
+
+export const BEST_RATED: PickStrategy = {
+    by: "rating",
+    minShare: MIN_PICK_SHARE,
+};
+export const MOST_PLAYED: PickStrategy = { by: "games", minShare: 0 };
+
 // In the order the League client expects in selectedPerkIds.
 export type RecommendedRunePage = {
     primaryStyleId: number;
@@ -15,31 +27,41 @@ export type RecommendedRunePage = {
     selectedPerkIds: number[];
 };
 
-type Candidate = { id: number; games: number; rating: number };
+export type Candidate = { id: number; games: number; rating: number };
 
-// Best rated option among the popular ones, or the most played one.
-function pickBest(candidates: Candidate[], totalGames: number) {
+const share = (c: Candidate, totalGames: number) => c.games / totalGames;
+
+// Pick with the strategy, falling back to the most played option when
+// nothing is played often enough.
+export function pick(
+    candidates: Candidate[],
+    totalGames: number,
+    strategy: PickStrategy = BEST_RATED,
+) {
     if (candidates.length === 0) return undefined;
-    const popular = candidates.filter(
-        (c) => c.games / totalGames >= MIN_PICK_SHARE,
+    const mostPlayed = [...candidates].sort((a, b) => b.games - a.games)[0];
+    if (strategy.by === "games") return mostPlayed;
+
+    const eligible = candidates.filter(
+        (c) => share(c, totalGames) >= strategy.minShare,
     );
-    if (popular.length === 0) {
-        return [...candidates].sort((a, b) => b.games - a.games)[0];
-    }
-    return [...popular].sort((a, b) => b.rating - a.rating)[0];
+    if (eligible.length === 0) return mostPlayed;
+    return [...eligible].sort((a, b) => b.rating - a.rating)[0];
 }
 
-function candidates(
-    ids: number[],
-    stats: Record<number, { games: number }>,
+export function toCandidates(
+    ids: (number | string)[],
+    stats: Record<string, { games: number }>,
     analysis: Record<string, EntityAnalysisResult>,
 ) {
     return ids
         .filter((id) => stats[id] && analysis[id])
         .map((id) => ({
-            id,
+            id: Number(id),
             games: stats[id].games,
-            rating: analysis[id].totalRating,
+            rating: Number.isFinite(analysis[id].totalRating)
+                ? analysis[id].totalRating
+                : 0,
         }));
 }
 
@@ -47,6 +69,7 @@ export function recommendRunePage(
     dataset: Dataset,
     partialBuildDataset: PartialBuildDataset,
     analysis: RunesAnalysisResult,
+    strategy: PickStrategy = BEST_RATED,
 ): RecommendedRunePage | undefined {
     const total = partialBuildDataset.games;
     const { runes } = partialBuildDataset;
@@ -60,21 +83,23 @@ export function recommendRunePage(
             )
             .map((r) => r.id);
 
-    const keystone = pickBest(
-        candidates(runeIds(undefined, 0), runes.primary, analysis.primary),
+    const keystone = pick(
+        toCandidates(runeIds(undefined, 0), runes.primary, analysis.primary),
         total,
+        strategy,
     );
     if (!keystone) return undefined;
     const primaryPathId = dataset.runeData[keystone.id].pathId;
 
     const primaryRunes = [1, 2, 3].map((slot) =>
-        pickBest(
-            candidates(
+        pick(
+            toCandidates(
                 runeIds(primaryPathId, slot),
                 runes.primary,
                 analysis.primary,
             ),
             total,
+            strategy,
         ),
     );
     if (primaryRunes.some((r) => !r)) return undefined;
@@ -86,41 +111,47 @@ export function recommendRunePage(
         .map((pathId) => {
             const rows = [1, 2, 3]
                 .map((slot) =>
-                    pickBest(
-                        candidates(
+                    pick(
+                        toCandidates(
                             runeIds(pathId, slot),
                             runes.secondary,
                             analysis.secondary,
                         ),
                         total,
+                        strategy,
                     ),
                 )
                 .filter((r) => r !== undefined)
-                .sort((a, b) => b.rating - a.rating)
+                .sort((a, b) =>
+                    strategy.by === "games"
+                        ? b.games - a.games
+                        : b.rating - a.rating,
+                )
                 .slice(0, 2);
-            const popular = rows.every(
-                (r) => r.games / total >= MIN_PICK_SHARE,
+            const eligible = rows.every(
+                (r) => share(r, total) >= strategy.minShare,
             );
             const games = rows.reduce((sum, r) => sum + r.games, 0);
             const rating = rows.reduce((sum, r) => sum + r.rating, 0);
-            return { pathId, rows, popular, games, rating };
+            return { pathId, rows, eligible, games, rating };
         })
         .filter((o) => o.rows.length === 2);
-    const popularSecondary = secondaryOptions.filter((o) => o.popular);
+    const eligibleSecondary = secondaryOptions.filter((o) => o.eligible);
     const secondary =
-        popularSecondary.length > 0
-            ? popularSecondary.sort((a, b) => b.rating - a.rating)[0]
+        strategy.by === "rating" && eligibleSecondary.length > 0
+            ? eligibleSecondary.sort((a, b) => b.rating - a.rating)[0]
             : secondaryOptions.sort((a, b) => b.games - a.games)[0];
     if (!secondary) return undefined;
 
     const shard = (type: "offense" | "flex" | "defense") =>
-        pickBest(
-            candidates(
-                Object.keys(runes.shards[type]).map(Number),
+        pick(
+            toCandidates(
+                Object.keys(runes.shards[type]),
                 runes.shards[type],
                 analysis.shards[type],
             ),
             total,
+            strategy,
         );
     const shards = [shard("offense"), shard("flex"), shard("defense")];
     if (shards.some((s) => !s)) return undefined;
@@ -146,17 +177,19 @@ export function recommendRunePage(
 export function recommendSummonerSpells(
     partialBuildDataset: PartialBuildDataset,
     analysis: Record<string, EntityAnalysisResult>,
+    strategy: PickStrategy = BEST_RATED,
 ) {
     const sets = Object.keys(analysis).filter(
         (key) => partialBuildDataset.summonerSpells[key],
     );
-    const best = pickBest(
+    const best = pick(
         sets.map((key, i) => ({
             id: i,
             games: partialBuildDataset.summonerSpells[key].games,
             rating: analysis[key].totalRating,
         })),
         partialBuildDataset.games,
+        strategy,
     );
     if (!best) return undefined;
 

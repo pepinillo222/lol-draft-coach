@@ -1,13 +1,16 @@
 import { Component, For, Show, createMemo, createSignal } from "solid-js";
+import { createQuery } from "@tanstack/solid-query";
 import { Panel, PanelHeader } from "../../common/Panel";
 import { Button } from "../../common/Button";
 import { useBuild } from "../../../contexts/BuildContext";
 import { useDataset } from "../../../contexts/DatasetContext";
 import { ClientState, useLolClient } from "../../../contexts/LolClientContext";
 import {
-    recommendRunePage,
-    recommendSummonerSpells,
-} from "@draftgap/core/src/builds/recommended";
+    BuildOption,
+    BuildOptionKind,
+    getBuildOptions,
+    getEnemyProfile,
+} from "@draftgap/core/src/builds/build-options";
 import {
     createRunePage,
     getRunePages,
@@ -15,6 +18,7 @@ import {
     setSummonerSpells,
     updateRunePage,
 } from "../../../api/lcu-api";
+import { fetchDdragonBuildData } from "../../../api/ddragon-api";
 
 // Pages whose name starts with this are created by Draft Coach and reused,
 // so importing never touches the player's own pages. No trailing space: the
@@ -34,27 +38,63 @@ const SHARD_ICONS: Record<number, string> = {
     5013: "statmodstenacityicon",
 };
 
+const OPTION_TEXT: Record<BuildOptionKind, { label: string; help: string }> = {
+    popular: {
+        label: "Popular",
+        help: "Lo que más se juega con este campeón (estilo u.gg).",
+    },
+    best: {
+        label: "Mejor winrate",
+        help: "Lo que mejor resultado da, entre lo que usa al menos el 5% de los jugadores, teniendo en cuenta a los rivales.",
+    },
+    situational: {
+        label: "Contra este equipo",
+        help: "La mejor build adaptada al equipo rival:",
+    },
+    alternative: {
+        label: "Alternativa",
+        help: "Opciones menos habituales (al menos el 1% de partidas) con buenos resultados.",
+    },
+};
+
 type Status = { type: "ok" | "error"; message: string } | undefined;
 
 export const RecommendedBuild: Component = () => {
     const { dataset } = useDataset();
-    const { buildAnalysisResult, partialBuildDataset, championKey } =
-        useBuild();
+    const {
+        buildAnalysisResult,
+        partialBuildDataset,
+        championKey,
+        theirTeamComp,
+    } = useBuild();
     const { clientState, champSelectSession } = useLolClient();
 
-    const runePage = createMemo(() =>
-        recommendRunePage(
+    const ddragon = createQuery(() => ({
+        queryKey: ["ddragon-build-data", dataset()?.version],
+        queryFn: () => fetchDdragonBuildData(dataset()!.version),
+        enabled: !!dataset(),
+        staleTime: Infinity,
+    }));
+
+    const options = createMemo(() => {
+        const data = ddragon.data;
+        if (!data) return [];
+        const profile = getEnemyProfile(
+            dataset()!,
+            theirTeamComp() ?? new Map(),
+            data.championTags,
+        );
+        return getBuildOptions(
             dataset()!,
             partialBuildDataset()!,
-            buildAnalysisResult()!.runes,
-        ),
-    );
-    const spells = createMemo(() =>
-        recommendSummonerSpells(
-            partialBuildDataset()!,
-            buildAnalysisResult()!.summonerSpells,
-        ),
-    );
+            buildAnalysisResult()!,
+            data.itemInfo,
+            profile,
+        );
+    });
+    const [selectedKind, setSelectedKind] =
+        createSignal<BuildOptionKind>("situational");
+    const selected = () => options().find((o) => o.kind === selectedKind());
 
     const championName = () =>
         dataset()!.championData[championKey()!]?.name ?? "";
@@ -68,10 +108,14 @@ export const RecommendedBuild: Component = () => {
         const shard = SHARD_ICONS[id];
         return shard ? `${CDRAGON}/perk-images/statmods/${shard}.png` : "";
     };
-    const spellIcon = (id: number) =>
-        `https://ddragon.leagueoflegends.com/cdn/${dataset()!.version}/img/spell/${
-            dataset()!.summonerSpellData[id]?.id
-        }.png`;
+    const ddragonImg = (path: string) =>
+        `https://ddragon.leagueoflegends.com/cdn/${dataset()!.version}/img/${path}.png`;
+    const spellName = (id: number) =>
+        dataset()!.summonerSpellData[id]?.name ?? String(id);
+    const itemName = (id: number) =>
+        ddragon.data?.itemNames[id] ??
+        dataset()!.itemData[id]?.name ??
+        String(id);
 
     const [busy, setBusy] = createSignal(false);
     const [status, setStatus] = createSignal<Status>();
@@ -95,7 +139,8 @@ export const RecommendedBuild: Component = () => {
 
     const importRunes = () => {
         // Read reactive values now, not after awaiting.
-        const page = runePage()!;
+        const page = selected()?.runes;
+        if (!page) return;
         const name = `${PAGE_PREFIX} ${championName()}`.slice(0, 25);
         return run(async () => {
             const pages = await getRunePages();
@@ -131,7 +176,9 @@ export const RecommendedBuild: Component = () => {
     };
 
     const importSpells = () => {
-        let [spell1, spell2] = spells()!;
+        const spells = selected()?.spells;
+        if (!spells) return;
+        let [spell1, spell2] = spells;
         // Keep Flash on the key the player already uses for it.
         const me = champSelectSession.myTeam.find(
             (p) => p.cellId === champSelectSession.localPlayerCellId,
@@ -148,19 +195,34 @@ export const RecommendedBuild: Component = () => {
         });
     };
 
-    return (
-        <Panel>
-            <PanelHeader>Recomendado</PanelHeader>
-            <Show
-                when={runePage()}
-                fallback={
-                    <p class="text-neutral-400">
-                        No hay datos suficientes para recomendar runas.
-                    </p>
-                }
-            >
-                {(page) => (
-                    <div class="flex flex-wrap items-center gap-6">
+    const ItemIcons = (props: { ids: number[]; size?: string }) => (
+        <For each={props.ids}>
+            {(id) => (
+                <img
+                    src={ddragonImg(`item/${id}`)}
+                    alt={itemName(id)}
+                    title={itemName(id)}
+                    class={`${props.size ?? "w-10 h-10"} rounded-sm`}
+                />
+            )}
+        </For>
+    );
+
+    const OptionDetails = (props: { option: BuildOption }) => (
+        <div class="flex flex-col gap-4">
+            <div class="text-neutral-400 text-sm">
+                {OPTION_TEXT[props.option.kind].help}
+                <Show when={props.option.kind === "situational"}>
+                    <ul class="list-disc ml-5 mt-1 text-neutral-200">
+                        <For each={props.option.reasons}>
+                            {(reason) => <li>{reason}</li>}
+                        </For>
+                    </ul>
+                </Show>
+            </div>
+            <div class="flex flex-wrap items-end gap-6">
+                <Show when={props.option.runes}>
+                    {(page) => (
                         <div class="flex items-center gap-2">
                             <For each={page().selectedPerkIds}>
                                 {(id, i) => (
@@ -178,50 +240,125 @@ export const RecommendedBuild: Component = () => {
                                 )}
                             </For>
                         </div>
-                        <Show when={spells()}>
-                            {(pair) => (
-                                <div class="flex gap-1">
-                                    <For each={pair()}>
-                                        {(id) => (
-                                            <img
-                                                src={spellIcon(id)}
-                                                alt={
-                                                    dataset()!
-                                                        .summonerSpellData[id]
-                                                        ?.name
-                                                }
-                                                title={
-                                                    dataset()!
-                                                        .summonerSpellData[id]
-                                                        ?.name
-                                                }
-                                                class="w-9 h-9 rounded-sm"
-                                            />
+                    )}
+                </Show>
+                <Show when={props.option.spells}>
+                    {(pair) => (
+                        <div class="flex gap-1">
+                            <For each={pair()}>
+                                {(id) => (
+                                    <img
+                                        src={ddragonImg(
+                                            `spell/${dataset()!.summonerSpellData[id]?.id}`,
                                         )}
-                                    </For>
-                                </div>
-                            )}
-                        </Show>
-                        <div class="flex gap-2">
-                            <Button
-                                variant="secondary"
-                                disabled={busy() || !clientConnected()}
-                                onClick={importRunes}
-                            >
-                                Importar runas
-                            </Button>
-                            <Button
-                                variant="secondary"
-                                disabled={
-                                    busy() || !inChampSelect() || !spells()
-                                }
-                                onClick={importSpells}
-                            >
-                                Importar hechizos
-                            </Button>
+                                        alt={spellName(id)}
+                                        title={spellName(id)}
+                                        class="w-9 h-9 rounded-sm"
+                                    />
+                                )}
+                            </For>
                         </div>
+                    )}
+                </Show>
+            </div>
+            <div class="flex flex-wrap items-center gap-6">
+                <div class="flex flex-col gap-1">
+                    <span class="text-xs uppercase text-neutral-500">
+                        Inicio
+                    </span>
+                    <div class="flex gap-1">
+                        <ItemIcons
+                            ids={props.option.startingItems}
+                            size="w-8 h-8"
+                        />
                     </div>
-                )}
+                </div>
+                <Show when={props.option.boots}>
+                    {(boots) => (
+                        <div class="flex flex-col gap-1">
+                            <span class="text-xs uppercase text-neutral-500">
+                                Botas
+                            </span>
+                            <ItemIcons ids={[boots()]} />
+                        </div>
+                    )}
+                </Show>
+                <div class="flex flex-col gap-1">
+                    <span class="text-xs uppercase text-neutral-500">
+                        Objetos principales
+                    </span>
+                    <div class="flex items-center gap-1">
+                        <For each={props.option.coreItems}>
+                            {(id, i) => (
+                                <>
+                                    <Show when={i() > 0}>
+                                        <span class="text-neutral-500">›</span>
+                                    </Show>
+                                    <ItemIcons ids={[id]} />
+                                </>
+                            )}
+                        </For>
+                    </div>
+                </div>
+            </div>
+        </div>
+    );
+
+    return (
+        <Panel>
+            <PanelHeader>Recomendado</PanelHeader>
+            <Show
+                when={!ddragon.isLoading}
+                fallback={<p class="text-neutral-400">Cargando…</p>}
+            >
+                <div class="flex flex-wrap gap-2 mb-4">
+                    <For each={options()}>
+                        {(option) => (
+                            <button
+                                class="px-3 py-1 rounded-md text-sm uppercase"
+                                classList={{
+                                    "bg-neutral-200 text-neutral-900":
+                                        option.kind === selectedKind(),
+                                    "bg-neutral-800 text-neutral-300 hover:bg-neutral-700":
+                                        option.kind !== selectedKind(),
+                                }}
+                                onClick={() => setSelectedKind(option.kind)}
+                            >
+                                {OPTION_TEXT[option.kind].label}
+                            </button>
+                        )}
+                    </For>
+                </div>
+                <Show
+                    when={selected()}
+                    fallback={
+                        <p class="text-neutral-400">
+                            No hay datos suficientes para recomendar una build.
+                        </p>
+                    }
+                >
+                    {(option) => <OptionDetails option={option()} />}
+                </Show>
+                <div class="flex flex-wrap items-center gap-2 mt-4">
+                    <Button
+                        variant="secondary"
+                        disabled={
+                            busy() || !clientConnected() || !selected()?.runes
+                        }
+                        onClick={importRunes}
+                    >
+                        Importar runas
+                    </Button>
+                    <Button
+                        variant="secondary"
+                        disabled={
+                            busy() || !inChampSelect() || !selected()?.spells
+                        }
+                        onClick={importSpells}
+                    >
+                        Importar hechizos
+                    </Button>
+                </div>
             </Show>
             <p class="text-neutral-500 text-sm mt-3">
                 <Show
