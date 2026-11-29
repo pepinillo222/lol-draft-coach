@@ -67,9 +67,13 @@ export const PathTable: Component<PathTableProps> = (props) => {
         return result;
     });
 
-    // Lolalytics leaves out runes nobody plays in a slot, so stats can be missing.
-    const runeRating = (runeId: number) =>
-        buildAnalysisResult()!.runes[props.type][runeId]?.totalRating ?? 0;
+    // Lolalytics leaves out runes nobody plays in a slot, so stats can be
+    // missing, and runes with 0 games have a NaN rating.
+    const runeRating = (runeId: number) => {
+        const rating =
+            buildAnalysisResult()!.runes[props.type][runeId]?.totalRating;
+        return rating !== undefined && Number.isFinite(rating) ? rating : 0;
+    };
     const runeGames = (runeId: number) =>
         partialBuildDataset()!.runes[props.type][runeId]?.games ?? 0;
 
@@ -179,7 +183,11 @@ export const ShardTable: Component = () => {
                                             <Rune
                                                 runeId={shard.id}
                                                 rating={
-                                                    analysis?.totalRating ?? 0
+                                                    Number.isFinite(
+                                                        analysis?.totalRating,
+                                                    )
+                                                        ? analysis!.totalRating
+                                                        : 0
                                                 }
                                                 games={stats?.games ?? 0}
                                                 totalGames={

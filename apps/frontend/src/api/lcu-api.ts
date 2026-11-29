@@ -24,3 +24,43 @@ export async function getGridChampions(): Promise<LolChampSelectGridChampions | 
 export async function getPickableChampionIds(): Promise<number[] | null> {
     return (await invoke("get_pickable_champion_ids")) as number[] | null;
 }
+
+// Writes go through lcu_write, which only allows rune pages and the
+// summoner spells of the current champion select.
+async function lcuWrite(method: string, path: string, body?: unknown) {
+    return await invoke("lcu_write", { method, path, body });
+}
+
+export type LcuRunePage = {
+    id: number;
+    name: string;
+    isEditable: boolean;
+    primaryStyleId: number;
+    subStyleId: number;
+    selectedPerkIds: number[];
+    current: boolean;
+};
+
+export async function getRunePages() {
+    return ((await lcuWrite("GET", "lol-perks/v1/pages")) ??
+        []) as LcuRunePage[];
+}
+
+export async function createRunePage(page: Omit<LcuRunePage, "id">) {
+    return (await lcuWrite("POST", "lol-perks/v1/pages", page)) as LcuRunePage;
+}
+
+export async function updateRunePage(page: LcuRunePage) {
+    await lcuWrite("PUT", `lol-perks/v1/pages/${page.id}`, page);
+}
+
+export async function setCurrentRunePage(id: number) {
+    await lcuWrite("PUT", "lol-perks/v1/currentpage", id);
+}
+
+export async function setSummonerSpells(spell1Id: number, spell2Id: number) {
+    await lcuWrite("PATCH", "lol-champ-select/v1/session/my-selection", {
+        spell1Id,
+        spell2Id,
+    });
+}

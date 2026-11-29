@@ -91,6 +91,18 @@ async fn get_lcu_response(
     state: &tauri::State<'_, AppState>,
     path: &str,
 ) -> Result<serde_json::Value, String> {
+    send_lcu_request(state, reqwest::Method::GET, path, None, true).await
+}
+
+// `null_if_missing`: return null instead of an error when the endpoint is
+// not available (404, or 403 for champ select outside champion select).
+async fn send_lcu_request(
+    state: &tauri::State<'_, AppState>,
+    method: reqwest::Method,
+    path: &str,
+    body: Option<Value>,
+    null_if_missing: bool,
+) -> Result<serde_json::Value, String> {
     let mut lcu_data_mutex = state.lcu_data.lock().await;
 
     if lcu_data_mutex.is_none() {
@@ -100,12 +112,17 @@ async fn get_lcu_response(
     }
     let lcu_data = lcu_data_mutex.as_ref().unwrap();
 
-    let res = state
+    let mut request = state
         .client
-        .get(format!("https://127.0.0.1:{}/{}", lcu_data.port, path))
-        .basic_auth(&lcu_data.username, Some(&lcu_data.password))
-        .send()
-        .await;
+        .request(
+            method,
+            format!("https://127.0.0.1:{}/{}", lcu_data.port, path),
+        )
+        .basic_auth(&lcu_data.username, Some(&lcu_data.password));
+    if let Some(body) = body {
+        request = request.json(&body);
+    }
+    let res = request.send().await;
 
     let res = match res {
         Ok(res) => res,
@@ -125,8 +142,9 @@ async fn get_lcu_response(
     // 403: champ-select endpoints can be forbidden when not currently in champion select
     let is_champ_select_endpoint = path.starts_with("lol-champ-select/");
 
-    if status == reqwest::StatusCode::NOT_FOUND
-        || (is_champ_select_endpoint && status == reqwest::StatusCode::FORBIDDEN)
+    if null_if_missing
+        && (status == reqwest::StatusCode::NOT_FOUND
+            || (is_champ_select_endpoint && status == reqwest::StatusCode::FORBIDDEN))
     {
         return Ok(serde_json::Value::Null);
     }
@@ -138,6 +156,11 @@ async fn get_lcu_response(
 
     if !status.is_success() {
         return Err(format!("LCU returned {status}: {body}"));
+    }
+
+    // Writes often answer 204 No Content.
+    if body.trim().is_empty() {
+        return Ok(serde_json::Value::Null);
     }
 
     let json = serde_json::from_str(&body).map_err(|e| {
@@ -227,6 +250,38 @@ async fn riot_api_get(
         .map_err(|e| format!("Could not parse json: {e}"))
 }
 
+// The only client endpoints the app may change: rune pages and the
+// summoner spells of the current champion select.
+fn is_allowed_lcu_write(method: &str, path: &str) -> bool {
+    let is_page_id = |p: &str| {
+        p.strip_prefix("lol-perks/v1/pages/")
+            .is_some_and(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_digit()))
+    };
+    match method {
+        "GET" | "POST" => path == "lol-perks/v1/pages",
+        "PUT" => is_page_id(path) || path == "lol-perks/v1/currentpage",
+        "PATCH" => path == "lol-champ-select/v1/session/my-selection",
+        _ => false,
+    }
+}
+
+// Send a request that changes the League client (see is_allowed_lcu_write).
+#[tauri::command]
+async fn lcu_write(
+    state: tauri::State<'_, AppState>,
+    method: String,
+    path: String,
+    body: Option<Value>,
+) -> Result<Value, String> {
+    if !is_allowed_lcu_write(&method, &path) {
+        return Err("invalid_request".to_owned());
+    }
+    let method =
+        reqwest::Method::from_bytes(method.as_bytes()).map_err(|_| "invalid_request".to_owned())?;
+
+    send_lcu_request(&state, method, &path, body, false).await
+}
+
 fn is_valid_lolalytics_path(path: &str) -> bool {
     path.starts_with("lol/")
         && !path.contains("..")
@@ -299,7 +354,8 @@ fn main() {
             get_grid_champions,
             get_pickable_champion_ids,
             riot_api_get,
-            lolalytics_get
+            lolalytics_get,
+            lcu_write
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -307,7 +363,28 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_valid_lolalytics_path, is_valid_riot_request};
+    use super::{is_allowed_lcu_write, is_valid_lolalytics_path, is_valid_riot_request};
+
+    #[test]
+    fn allows_only_rune_page_and_spell_writes() {
+        assert!(is_allowed_lcu_write("GET", "lol-perks/v1/pages"));
+        assert!(is_allowed_lcu_write("POST", "lol-perks/v1/pages"));
+        assert!(is_allowed_lcu_write("PUT", "lol-perks/v1/pages/123"));
+        assert!(is_allowed_lcu_write("PUT", "lol-perks/v1/currentpage"));
+        assert!(is_allowed_lcu_write(
+            "PATCH",
+            "lol-champ-select/v1/session/my-selection"
+        ));
+
+        assert!(!is_allowed_lcu_write("DELETE", "lol-perks/v1/pages/123"));
+        assert!(!is_allowed_lcu_write("PUT", "lol-perks/v1/pages/"));
+        assert!(!is_allowed_lcu_write("PUT", "lol-perks/v1/pages/1/../x"));
+        assert!(!is_allowed_lcu_write("POST", "lol-login/v1/session"));
+        assert!(!is_allowed_lcu_write(
+            "PATCH",
+            "lol-champ-select/v1/session/actions/1"
+        ));
+    }
 
     #[test]
     fn validates_lolalytics_paths() {
@@ -334,7 +411,10 @@ mod tests {
     #[test]
     fn rejects_other_hosts_and_paths() {
         assert!(!is_valid_riot_request("evil.com", "lol/x"));
-        assert!(!is_valid_riot_request("evil.com/.api.riotgames.com", "lol/x"));
+        assert!(!is_valid_riot_request(
+            "evil.com/.api.riotgames.com",
+            "lol/x"
+        ));
         assert!(!is_valid_riot_request("euw1.api.riotgames.com", "admin/x"));
         assert!(!is_valid_riot_request("euw1.api.riotgames.com", "lol/../x"));
     }
