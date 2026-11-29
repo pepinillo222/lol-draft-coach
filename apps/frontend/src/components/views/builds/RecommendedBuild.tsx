@@ -11,9 +11,12 @@ import {
     getBuildOptions,
     getEnemyProfile,
 } from "@draftgap/core/src/builds/build-options";
+import { buildItemSet, withItemSet } from "@draftgap/core/src/builds/item-set";
 import {
     createRunePage,
+    getItemSets,
     getRunePages,
+    putItemSets,
     setCurrentRunePage,
     setSummonerSpells,
     updateRunePage,
@@ -67,7 +70,8 @@ export const RecommendedBuild: Component = () => {
         championKey,
         theirTeamComp,
     } = useBuild();
-    const { clientState, champSelectSession } = useLolClient();
+    const { clientState, champSelectSession, currentSummonerId } =
+        useLolClient();
 
     const ddragon = createQuery(() => ({
         queryKey: ["ddragon-build-data", dataset()?.version],
@@ -172,6 +176,24 @@ export const RecommendedBuild: Component = () => {
                 }
             }
             return `Página «${name}» importada.`;
+        });
+    };
+
+    const importItems = () => {
+        const option = selected();
+        const summonerId = currentSummonerId();
+        if (!option || summonerId === undefined) return;
+        const itemSet = buildItemSet(
+            option,
+            championKey()!,
+            championName(),
+            crypto.randomUUID(),
+        );
+        return run(async () => {
+            // The client replaces all sets at once: keep everyone else's.
+            const sets = await getItemSets(summonerId);
+            await putItemSets(summonerId, withItemSet(sets, itemSet));
+            return `Set de objetos «${itemSet.title}» importado. Lo verás en la tienda de la partida.`;
         });
     };
 
@@ -348,6 +370,18 @@ export const RecommendedBuild: Component = () => {
                         onClick={importRunes}
                     >
                         Importar runas
+                    </Button>
+                    <Button
+                        variant="secondary"
+                        disabled={
+                            busy() ||
+                            !clientConnected() ||
+                            currentSummonerId() === undefined ||
+                            !selected()?.coreItems.length
+                        }
+                        onClick={importItems}
+                    >
+                        Importar objetos
                     </Button>
                     <Button
                         variant="secondary"

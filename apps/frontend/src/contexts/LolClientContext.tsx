@@ -445,6 +445,8 @@ export const createLolClientContext = () => {
         clientState,
         champSelectSession,
         currentSummonerRiotId,
+        currentSummonerId: () =>
+            hasCurrentSummoner() ? currentSummoner.summonerId : undefined,
         startLolClientIntegration,
         stopLolClientIntegration,
         clientError,

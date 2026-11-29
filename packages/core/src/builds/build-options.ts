@@ -74,6 +74,10 @@ export type EnemyProfile = {
     magicShare: number;
     healers: string[];
     tanks: string[];
+    assassins: string[];
+    // Tanks and supports: a rough count of crowd control, Data Dragon has
+    // no better data.
+    crowdControl: string[];
 };
 
 export function getEnemyProfile(
@@ -86,6 +90,8 @@ export function getEnemyProfile(
     let total = 0;
     const healers: string[] = [];
     const tanks: string[] = [];
+    const assassins: string[] = [];
+    const crowdControl: string[] = [];
 
     for (const [role, key] of enemyComp) {
         const champion = dataset.championData[key];
@@ -97,7 +103,12 @@ export function getEnemyProfile(
             total += damage.physical + damage.magic + damage.true;
         }
         if (HEAVY_HEALERS.has(champion.id)) healers.push(champion.name);
-        if (championTags[key]?.includes("Tank")) tanks.push(champion.name);
+        const tags = championTags[key] ?? [];
+        if (tags.includes("Tank")) tanks.push(champion.name);
+        if (tags.includes("Assassin")) assassins.push(champion.name);
+        if (tags.includes("Tank") || tags.includes("Support")) {
+            crowdControl.push(champion.name);
+        }
     }
 
     return {
@@ -106,6 +117,8 @@ export function getEnemyProfile(
         magicShare: total > 0 ? magic / total : 0,
         healers,
         tanks,
+        assassins,
+        crowdControl,
     };
 }
 
@@ -130,8 +143,9 @@ type Counter = {
     applies: boolean;
     matches: (info: ItemInfo) => boolean;
     reason: string;
-    // Whether boots can answer it (Mercury's Treads, Plated Steelcaps).
-    boots?: boolean;
+    // Boots that answer it (Mercury's Treads, Plated Steelcaps), lower first:
+    // the dominant damage type decides boots before crowd control.
+    bootsPriority?: number;
 };
 
 // In priority order: the first ones get an item slot first.
@@ -143,17 +157,29 @@ function getCounters(profile: EnemyProfile): Counter[] {
             reason: `Antiheal contra ${profile.healers.join(", ")}.`,
         },
         {
+            // Zhonya's Hourglass, Guardian Angel, Death's Dance...
+            applies: profile.assassins.length >= 2,
+            matches: (i) => i.tags.includes("Armor"),
+            reason: `Defensa contra asesinos: ${profile.assassins.join(", ")}.`,
+        },
+        {
+            applies: profile.crowdControl.length >= 3,
+            matches: (i) => i.tags.includes("Tenacity"),
+            reason: `Tenacidad: mucho control (${profile.crowdControl.join(", ")}).`,
+            bootsPriority: 2,
+        },
+        {
             applies: profile.magicShare >= DAMAGE_SHARE_THRESHOLD,
             matches: (i) =>
                 i.tags.includes("SpellBlock") || i.tags.includes("MagicResist"),
             reason: `Resistencia mágica: el ${Math.round(profile.magicShare * 100)}% del daño rival es mágico.`,
-            boots: true,
+            bootsPriority: 1,
         },
         {
             applies: profile.physicalShare >= DAMAGE_SHARE_THRESHOLD,
             matches: (i) => i.tags.includes("Armor"),
             reason: `Armadura: el ${Math.round(profile.physicalShare * 100)}% del daño rival es físico.`,
-            boots: true,
+            bootsPriority: 1,
         },
         {
             applies: profile.tanks.length >= 2,
@@ -392,7 +418,10 @@ function situationalBuild(
         (c) =>
             c.games / total >= RARE_SHARE && fitsStyle(itemInfo[c.id], style),
     );
-    for (const counter of counters.filter((c) => c.boots)) {
+    const bootCounters = counters
+        .filter((c) => c.bootsPriority !== undefined)
+        .sort((a, b) => a.bootsPriority! - b.bootsPriority!);
+    for (const counter of bootCounters) {
         const match = bootCandidates
             .filter((c) => itemInfo[c.id] && counter.matches(itemInfo[c.id]))
             .sort((a, b) => b.rating - a.rating)[0];

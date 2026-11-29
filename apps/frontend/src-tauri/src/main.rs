@@ -253,16 +253,23 @@ async fn riot_api_get(
         .map_err(|e| format!("Could not parse json: {e}"))
 }
 
-// The only client endpoints the app may change: rune pages and the
-// summoner spells of the current champion select.
+// The only client endpoints the app may change: rune pages, item sets and
+// the summoner spells of the current champion select.
 fn is_allowed_lcu_write(method: &str, path: &str) -> bool {
     let is_page_id = |p: &str| {
         p.strip_prefix("lol-perks/v1/pages/")
             .is_some_and(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_digit()))
     };
+    // lol-item-sets/v1/item-sets/<summonerId>/sets
+    let is_item_sets = |p: &str| {
+        p.strip_prefix("lol-item-sets/v1/item-sets/")
+            .and_then(|rest| rest.strip_suffix("/sets"))
+            .is_some_and(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_digit()))
+    };
     match method {
-        "GET" | "POST" => path == "lol-perks/v1/pages",
-        "PUT" => is_page_id(path) || path == "lol-perks/v1/currentpage",
+        "GET" => path == "lol-perks/v1/pages" || is_item_sets(path),
+        "POST" => path == "lol-perks/v1/pages",
+        "PUT" => is_page_id(path) || path == "lol-perks/v1/currentpage" || is_item_sets(path),
         "PATCH" => path == "lol-champ-select/v1/session/my-selection",
         _ => false,
     }
@@ -379,6 +386,22 @@ mod tests {
             "lol-champ-select/v1/session/my-selection"
         ));
 
+        assert!(is_allowed_lcu_write(
+            "GET",
+            "lol-item-sets/v1/item-sets/123/sets"
+        ));
+        assert!(is_allowed_lcu_write(
+            "PUT",
+            "lol-item-sets/v1/item-sets/123/sets"
+        ));
+        assert!(!is_allowed_lcu_write(
+            "PUT",
+            "lol-item-sets/v1/item-sets/../sets"
+        ));
+        assert!(!is_allowed_lcu_write(
+            "POST",
+            "lol-item-sets/v1/item-sets/123/sets"
+        ));
         assert!(!is_allowed_lcu_write("DELETE", "lol-perks/v1/pages/123"));
         assert!(!is_allowed_lcu_write("PUT", "lol-perks/v1/pages/"));
         assert!(!is_allowed_lcu_write("PUT", "lol-perks/v1/pages/1/../x"));

@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { ItemSets } from "@draftgap/core/src/builds/item-set";
 import {
     LolChampSelectChampSelectSession,
     LolChampSelectGridChampions,
@@ -56,6 +57,22 @@ export async function updateRunePage(page: LcuRunePage) {
 
 export async function setCurrentRunePage(id: number) {
     await lcuWrite("PUT", "lol-perks/v1/currentpage", id);
+}
+
+export async function getItemSets(summonerId: number) {
+    return (await lcuWrite(
+        "GET",
+        `lol-item-sets/v1/item-sets/${summonerId}/sets`,
+    )) as ItemSets;
+}
+
+// Replaces all of the player's item sets: always send back the ones read.
+export async function putItemSets(summonerId: number, sets: ItemSets) {
+    await lcuWrite(
+        "PUT",
+        `lol-item-sets/v1/item-sets/${summonerId}/sets`,
+        sets,
+    );
 }
 
 export async function setSummonerSpells(spell1Id: number, spell2Id: number) {
