@@ -172,6 +172,33 @@ type ItemPicker = (
     slotIndex: number,
 ) => Candidate | undefined;
 
+// The kind of damage an item builds into. Undefined for tank and utility
+// items and for hybrid items like Nashor's Tooth, which fit any build.
+type DamageStyle = "ap" | "ad" | undefined;
+
+export function itemDamageStyle(info: ItemInfo | undefined): DamageStyle {
+    if (!info) return undefined;
+    const has = (tag: string) => info.tags.includes(tag);
+    // Decide by the damage stat first: Terminus (AD with magic
+    // penetration) is AD and Nashor's Tooth (AP with attack speed) is AP.
+    const ap = has("SpellDamage");
+    const ad = has("Damage") || has("CriticalStrike");
+    if (ap && ad) return undefined;
+    if (ap) return "ap";
+    if (ad) return "ad";
+    // No damage stat, like boots: Sorcerer's Shoes or Berserker's Greaves.
+    if (has("MagicPenetration")) return "ap";
+    if (has("ArmorPenetration") || has("AttackSpeed")) return "ad";
+    return undefined;
+}
+
+// Items that do not mix AP and AD: champions like Katarina can go either
+// way, but one build should not.
+function fitsStyle(info: ItemInfo | undefined, style: DamageStyle) {
+    const itemStyle = itemDamageStyle(info);
+    return !style || !itemStyle || itemStyle === style;
+}
+
 function chooseItems(
     partial: PartialBuildDataset,
     analysis: BuildAnalysisResult,
@@ -199,17 +226,9 @@ function chooseItems(
             ? setKeys[startIndex.id].split("_").map(Number)
             : [];
 
-    const boots = pickItem(
-        toCandidates(
-            Object.keys(analysis.items.boots),
-            partial.items.boots,
-            analysis.items.boots,
-        ),
-        total,
-        -2,
-    )?.id;
-
+    // The first item decides whether the rest of the build is AP or AD.
     const coreItems: number[] = [];
+    let style: DamageStyle;
     for (let order = 0; order < CORE_ITEMS; order++) {
         const stats = partial.items.statsByOrder[order] ?? {};
         const ratings = analysis.items.statsByOrder[order] ?? {};
@@ -217,10 +236,27 @@ function chooseItems(
             Object.keys(ratings),
             stats,
             ratings,
-        ).filter((c) => !isBoots(c.id) && !coreItems.includes(c.id));
+        ).filter(
+            (c) =>
+                !isBoots(c.id) &&
+                !coreItems.includes(c.id) &&
+                fitsStyle(itemInfo[c.id], style),
+        );
         const item = pickItem(candidates, total, order);
-        if (item) coreItems.push(item.id);
+        if (!item) continue;
+        coreItems.push(item.id);
+        style ??= itemDamageStyle(itemInfo[item.id]);
     }
+
+    const boots = pickItem(
+        toCandidates(
+            Object.keys(analysis.items.boots),
+            partial.items.boots,
+            analysis.items.boots,
+        ).filter((c) => fitsStyle(itemInfo[c.id], style)),
+        total,
+        -2,
+    )?.id;
 
     return { startingItems, boots, coreItems };
 }
@@ -312,17 +348,19 @@ function situationalBuild(
             );
         }
     });
+    const coreItems = best.coreItems.slice(0, 1);
+    const style = itemDamageStyle(itemInfo[coreItems[0]]);
     const bestMatching = (counter: Counter, exclude: number[]) =>
         [...itemRatings.entries()]
             .filter(
                 ([id]) =>
                     !exclude.includes(id) &&
                     itemInfo[id] &&
-                    counter.matches(itemInfo[id]),
+                    counter.matches(itemInfo[id]) &&
+                    fitsStyle(itemInfo[id], style),
             )
             .sort((a, b) => b[1] - a[1])[0]?.[0];
 
-    const coreItems = best.coreItems.slice(0, 1);
     for (const counter of counters) {
         if (coreItems.length >= CORE_ITEMS) break;
         // Already answered by an item in the build.
@@ -350,7 +388,10 @@ function situationalBuild(
         Object.keys(analysis.items.boots),
         partial.items.boots,
         analysis.items.boots,
-    ).filter((c) => c.games / total >= RARE_SHARE);
+    ).filter(
+        (c) =>
+            c.games / total >= RARE_SHARE && fitsStyle(itemInfo[c.id], style),
+    );
     for (const counter of counters.filter((c) => c.boots)) {
         const match = bootCandidates
             .filter((c) => itemInfo[c.id] && counter.matches(itemInfo[c.id]))

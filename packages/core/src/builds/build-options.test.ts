@@ -8,6 +8,7 @@ import {
     getBuildOptions,
     getEnemyProfile,
     isAntihealDescription,
+    itemDamageStyle,
     ItemInfo,
 } from "./build-options";
 
@@ -167,4 +168,18 @@ describe("getBuildOptions", () => {
         expect(alternative.coreItems).toEqual([100, 200, 300]);
         expect(alternative.boots).toBe(401);
     });
+});
+
+test("itemDamageStyle decides AP or AD by the damage stat first", () => {
+    const style = (...tags: string[]) =>
+        itemDamageStyle({ tags, antiheal: false });
+    // Lich Bane, Terminus, Nashor's Tooth, Hextech Gunblade
+    expect(style("SpellDamage", "OnHit")).toBe("ap");
+    expect(style("Damage", "AttackSpeed", "MagicPenetration")).toBe("ad");
+    expect(style("AttackSpeed", "SpellDamage")).toBe("ap");
+    expect(style("Damage", "SpellDamage")).toBeUndefined();
+    // Sorcerer's Shoes, Berserker's Greaves, Mercury's Treads
+    expect(style("Boots", "MagicPenetration")).toBe("ap");
+    expect(style("Boots", "AttackSpeed")).toBe("ad");
+    expect(style("Boots", "SpellBlock", "Tenacity")).toBeUndefined();
 });
